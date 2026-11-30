@@ -338,6 +338,23 @@ describe('NetworkMapRepository', () => {
   describe('update', () => {
     const mockIdentifier = { cfg: '1.0.0', tenantId: mockTenantId };
 
+    it('preserves the stored creDtTm when the update omits it (write-only caller)', async () => {
+      // creDtTm is audit data: a full-replace update that omits it must not wipe
+      // the stored value. The SQL restores it server-side, so a caller that may
+      // write but not read the record never has to fetch/echo creDtTm back.
+      jest.spyOn(Date.prototype, 'toISOString').mockReturnValue(mockUpdateDate);
+      mockHandlePostExecuteSqlStatement.mockResolvedValue(mockUpdateResponse);
+
+      const inputPayload = createMockNetworkMap();
+      delete inputPayload.creDtTm;
+
+      await NetworkMapRepo.update(mockIdentifier, inputPayload);
+
+      const sql = (mockHandlePostExecuteSqlStatement.mock.calls[0][0] as { text: string }).text;
+      expect(sql).toContain("configuration->'creDtTm'");
+      expect(inputPayload.creDtTm).toBeUndefined();
+    });
+
     it('should set updDtTm to a new ISO 8601 timestamp and preserve creDtTm', async () => {
       const mockToISOString = jest.spyOn(Date.prototype, 'toISOString').mockReturnValue(mockUpdateDate);
 
@@ -360,7 +377,7 @@ describe('NetworkMapRepository', () => {
       // Verify database call was made with correct parameters
       expect(mockHandlePostExecuteSqlStatement).toHaveBeenCalledWith(
         {
-          text: 'UPDATE network_map SET configuration = $1 WHERE cfg = $2 AND tenantId = $3 RETURNING configuration;',
+          text: "UPDATE network_map SET configuration = CASE WHEN jsonb_exists($1::jsonb, 'creDtTm') THEN $1::jsonb WHEN jsonb_exists(configuration, 'creDtTm') THEN jsonb_set($1::jsonb, '{creDtTm}', configuration->'creDtTm') ELSE $1::jsonb END WHERE cfg = $2 AND tenantId = $3 RETURNING configuration;",
           values: [inputPayload, mockIdentifier.cfg, mockIdentifier.tenantId],
         },
         'configuration',

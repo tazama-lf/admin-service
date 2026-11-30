@@ -74,7 +74,11 @@ export const NetworkMapRepo: CrudRepository<NetworkMap, ConfigVersion> = {
 
     const queryRes = await handlePostExecuteSqlStatement<{ configuration: NetworkMap }>(
       {
-        text: 'UPDATE network_map SET configuration = $1 WHERE cfg = $2 AND tenantId = $3 RETURNING configuration;',
+        // creDtTm is audit data: never let a full-replace update wipe it. If the
+        // incoming blob already carries creDtTm we keep it; otherwise restore the
+        // stored value server-side so a write-only caller (no read permission, so
+        // it cannot fetch creDtTm itself) still cannot erase the timestamp.
+        text: "UPDATE network_map SET configuration = CASE WHEN jsonb_exists($1::jsonb, 'creDtTm') THEN $1::jsonb WHEN jsonb_exists(configuration, 'creDtTm') THEN jsonb_set($1::jsonb, '{creDtTm}', configuration->'creDtTm') ELSE $1::jsonb END WHERE cfg = $2 AND tenantId = $3 RETURNING configuration;",
         values: [payload, cfg, tenantId],
       } satisfies PgQueryConfig,
       'configuration',

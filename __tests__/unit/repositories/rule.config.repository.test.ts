@@ -518,6 +518,20 @@ describe('RuleConfigRepository', () => {
   describe('update', () => {
     const mockIdentifier = { id: '001@1.0.0', cfg: '1.0.0', tenantId: mockTenantId };
 
+    it('preserves the stored creDtTm when the update omits it (write-only caller)', async () => {
+      jest.spyOn(Date.prototype, 'toISOString').mockReturnValue(mockUpdateDate);
+      mockHandlePostExecuteSqlStatement.mockResolvedValue(mockUpdateResponse);
+
+      const inputPayload = createMockRuleConfig();
+      delete inputPayload.creDtTm;
+
+      await RuleConfigRepo.update(mockIdentifier, inputPayload);
+
+      const sql = (mockHandlePostExecuteSqlStatement.mock.calls[0][0] as { text: string }).text;
+      expect(sql).toContain("configuration->'creDtTm'");
+      expect(inputPayload.creDtTm).toBeUndefined();
+    });
+
     it('should set updDtTm to a new ISO 8601 timestamp and preserve creDtTm', async () => {
       const mockToISOString = jest.spyOn(Date.prototype, 'toISOString').mockReturnValue(mockUpdateDate);
 
@@ -540,7 +554,7 @@ describe('RuleConfigRepository', () => {
       // Verify database call was made with correct parameters
       expect(mockHandlePostExecuteSqlStatement).toHaveBeenCalledWith(
         {
-          text: 'UPDATE rule SET configuration = $1 WHERE ruleid = $2 AND rulecfg = $3 AND tenantid = $4 RETURNING configuration;',
+          text: "UPDATE rule SET configuration = CASE WHEN jsonb_exists($1::jsonb, 'creDtTm') THEN $1::jsonb WHEN jsonb_exists(configuration, 'creDtTm') THEN jsonb_set($1::jsonb, '{creDtTm}', configuration->'creDtTm') ELSE $1::jsonb END WHERE ruleid = $2 AND rulecfg = $3 AND tenantid = $4 RETURNING configuration;",
           values: [inputPayload, mockIdentifier.id, mockIdentifier.cfg, mockIdentifier.tenantId],
         },
         'configuration',

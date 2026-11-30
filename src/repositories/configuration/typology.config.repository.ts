@@ -60,7 +60,11 @@ export const TypologyConfigRepo: CrudRepository<TypologyConfig> = {
 
     const queryRes = await handlePostExecuteSqlStatement<{ configuration: TypologyConfig }>(
       {
-        text: 'UPDATE typology SET configuration = $1 WHERE typologyid = $2 AND typologycfg = $3 AND tenantid = $4 RETURNING configuration',
+        // creDtTm is audit data: never let a full-replace update wipe it. If the
+        // incoming blob already carries creDtTm we keep it; otherwise restore the
+        // stored value server-side so a write-only caller (no read permission, so
+        // it cannot fetch creDtTm itself) still cannot erase the timestamp.
+        text: "UPDATE typology SET configuration = CASE WHEN jsonb_exists($1::jsonb, 'creDtTm') THEN $1::jsonb WHEN jsonb_exists(configuration, 'creDtTm') THEN jsonb_set($1::jsonb, '{creDtTm}', configuration->'creDtTm') ELSE $1::jsonb END WHERE typologyid = $2 AND typologycfg = $3 AND tenantid = $4 RETURNING configuration",
         values: [payload, id, cfg, tenantId],
       } satisfies PgQueryConfig,
       'configuration',
